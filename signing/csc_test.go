@@ -22,13 +22,13 @@ import (
 	"testing"
 	"time"
 
-	"azugo.io/azugo"
 	"github.com/gmb-lib/go-csc"
 	"github.com/gmb-lib/go-csc/lvrtc"
 	"github.com/go-quicktest/qt"
 	"go.uber.org/zap"
 
 	"github.com/signbyte/eparaksts-signer/entrust"
+	"github.com/signbyte/eparaksts-signer/internal/outbound/outboundtest"
 	"github.com/signbyte/eparaksts-signer/job"
 )
 
@@ -164,7 +164,7 @@ func TestCSCPluginFlowSendsTheCardRoute(t *testing.T) {
 	f := &cscFlow{o: o, flow: job.FlowCSCEidPlugin, eid: lvrtc.CardOnComputer}
 	j := cscJob()
 	j.Flow = job.FlowCSCEidPlugin
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 	_, err := f.BeginAuthorization(ctx, j)
 	qt.Assert(t, qt.IsNil(err))
 	_, _, err = f.AdvanceCallback(ctx, j, "registration")
@@ -189,7 +189,7 @@ func TestCSCFlowTwoAuthorizationsThenVerifiedSignature(t *testing.T) {
 	o, fake := newCSCOrchestrator(t)
 	f := scanFlow(o)
 	j := cscJob()
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 
 	first, err := f.BeginAuthorization(ctx, j)
 	qt.Assert(t, qt.IsNil(err))
@@ -241,7 +241,7 @@ func TestCSCFlowRefusesAnUnboundAuthorization(t *testing.T) {
 	fake.unbound = true
 	f := scanFlow(o)
 	j := cscJob()
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 	_, err := f.BeginAuthorization(ctx, j)
 	qt.Assert(t, qt.IsNil(err))
 	_, _, err = f.AdvanceCallback(ctx, j, "registration")
@@ -259,7 +259,7 @@ func TestCSCFlowRefusesASignatureThatDoesNotVerify(t *testing.T) {
 	fake.badSig = true
 	f := scanFlow(o)
 	j := cscJob()
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 	_, _ = f.BeginAuthorization(ctx, j)
 	_, _, _ = f.AdvanceCallback(ctx, j, "registration")
 	_, _, err := f.AdvanceCallback(ctx, j, "signing")
@@ -278,7 +278,7 @@ func TestCSCFlowRefusesAnExpiringCredential(t *testing.T) {
 	fake.certUntil = time.Minute
 	f := scanFlow(o)
 	j := cscJob()
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 	_, _ = f.BeginAuthorization(ctx, j)
 	next, _, err := f.AdvanceCallback(ctx, j, "registration")
 	qt.Check(t, qt.ErrorIs(err, ErrCSCCredentialExpiring))

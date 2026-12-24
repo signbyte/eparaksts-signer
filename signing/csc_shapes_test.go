@@ -13,12 +13,12 @@ import (
 	"sync"
 	"testing"
 
-	"azugo.io/azugo"
 	"github.com/gmb-lib/go-csc"
 	"github.com/go-quicktest/qt"
 	"go.uber.org/zap"
 
 	"github.com/signbyte/eparaksts-signer/entrust"
+	"github.com/signbyte/eparaksts-signer/internal/outbound/outboundtest"
 	"github.com/signbyte/eparaksts-signer/job"
 	"github.com/signbyte/eparaksts-signer/signapi"
 )
@@ -84,7 +84,7 @@ func shapeJob(n int, format job.SignatureFormat, op job.Operation) *job.Job {
 func runCSC(t *testing.T, o *Orchestrator, j *job.Job) {
 	t.Helper()
 	f := scanFlow(o)
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 	_, err := f.BeginAuthorization(ctx, j)
 	qt.Assert(t, qt.IsNil(err))
 	_, done, err := f.AdvanceCallback(ctx, j, "registration")
@@ -136,7 +136,7 @@ func TestCSCFlowRefusesMoreDocumentsThanTheCredentialSigns(t *testing.T) {
 	o, _, fake := newShapeOrchestrator(t, false)
 	j := shapeJob(41, job.FormatXAdES, job.OpCreate) // the provider's measured multisign is 40
 	f := scanFlow(o)
-	ctx := &azugo.Context{}
+	ctx := outboundtest.Open(t)
 	_, err := f.BeginAuthorization(ctx, j)
 	qt.Assert(t, qt.IsNil(err))
 	next, _, err := f.AdvanceCallback(ctx, j, "registration")

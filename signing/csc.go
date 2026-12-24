@@ -61,7 +61,10 @@ func (f *cscFlow) BeginAuthorization(ctx *azugo.Context, j *job.Job) (string, er
 		return "", err
 	}
 	j.PendingLeg = job.LegCredential
-	return f.push(ctx, lvrtc.CredentialRequest(f.o.entrust.CSCRedirectURI(), j.OAuthState, req, lvrtc.EIDFlows{f.eid}))
+	// The CSC client hands its context to net/http, which may keep it after the
+	// handler returns; the request's own context is pooled, so every call to the
+	// provider takes the unpooled one.
+	return f.push(ctx.Unpooled(), lvrtc.CredentialRequest(f.o.entrust.CSCRedirectURI(), j.OAuthState, req, lvrtc.EIDFlows{f.eid}))
 }
 
 // newRequest mints the state and PKCE pair of one authorization and keeps them on
@@ -91,7 +94,7 @@ func (f *cscFlow) push(ctx context.Context, req csc.AuthorizationRequest) (strin
 
 func (f *cscFlow) AdvanceCallback(ctx *azugo.Context, j *job.Job, code string) (string, bool, error) {
 	c := f.o.entrust.CSC()
-	tok, err := c.Token(ctx, code, f.o.entrust.CSCRedirectURI(), j.PKCEVerifier)
+	tok, err := c.Token(ctx.Unpooled(), code, f.o.entrust.CSCRedirectURI(), j.PKCEVerifier)
 	j.PKCEVerifier = ""
 	if err != nil {
 		return "", false, err
@@ -127,7 +130,7 @@ func (f *cscFlow) advanceCredential(ctx *azugo.Context, j *job.Job, c *csc.Clien
 	if tok.CredentialID == "" {
 		return "", false, errors.New("signing: the credential registration named no credential")
 	}
-	cred, err := c.CredentialsInfo(ctx, tok.AccessToken, csc.CredentialsInfoRequest{
+	cred, err := c.CredentialsInfo(ctx.Unpooled(), tok.AccessToken, csc.CredentialsInfoRequest{
 		CredentialID: tok.CredentialID, Certificates: csc.CertificatesSingle, CertInfo: true, AuthInfo: true,
 	})
 	if err != nil {
@@ -170,7 +173,7 @@ func (f *cscFlow) advanceCredential(ctx *azugo.Context, j *job.Job, c *csc.Clien
 		return "", false, err
 	}
 	j.PendingLeg = job.LegSign
-	next, err := f.push(ctx, lvrtc.SigningRequest(f.o.entrust.CSCRedirectURI(), j.OAuthState, req, lvrtc.EIDFlows{f.eid},
+	next, err := f.push(ctx.Unpooled(), lvrtc.SigningRequest(f.o.entrust.CSCRedirectURI(), j.OAuthState, req, lvrtc.EIDFlows{f.eid},
 		j.CredentialID, digests, hashOID))
 	if err != nil {
 		return "", false, err

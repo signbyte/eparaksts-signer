@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gmb-lib/go-platform-kit/observability"
+	"github.com/signbyte/eparaksts-signer/internal/outbound"
 	"go.uber.org/zap"
 )
 
@@ -446,13 +447,12 @@ func (c *Client) send(ctx context.Context, hc *http.Client, method, path, correl
 		rdr = bytes.NewReader(body)
 	}
 	// Build the request on a context stripped of cancellation but keeping its
-	// values (the trace span). The request context is a pooled object recycled
-	// the instant the handler returns; because this client sets a timeout,
-	// net/http would otherwise leave a cancellation-watcher goroutine reading
-	// that recycled object afterwards (a data race). The retry loop above still
-	// honours the original context's cancellation, and the client's own timeout
-	// bounds each call.
-	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), method, c.base+path, rdr)
+	// values (the trace span). The request context is a pooled object the
+	// framework reuses, and net/http may still read the context it was given after
+	// the handler returns (outbound.Context says what survives). The retry loop
+	// above still honours the original context's cancellation, and the client's
+	// own timeout bounds each call.
+	req, err := http.NewRequestWithContext(outbound.Context(ctx), method, c.base+path, rdr)
 	if err != nil {
 		return 0, nil, err
 	}

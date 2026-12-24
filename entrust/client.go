@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/gmb-lib/go-platform-kit/observability"
+	"github.com/signbyte/eparaksts-signer/internal/outbound"
 	"go.uber.org/zap"
 )
 
@@ -159,15 +160,11 @@ func (c *Client) basicAuth(id, secret string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+secret))
 }
 
-// outboundCtx strips cancellation from a request-scoped context while keeping
-// its values (the trace span). The request context is a pooled object the
-// framework recycles the instant the handler returns; because this client sets a
-// timeout, net/http would otherwise derive a cancellable child from it and leave
-// a cancellation-watcher goroutine reading that recycled object afterwards (a
-// data race). The client's own timeout still bounds each call, and the trace
-// span survives so the call still shows as a client span.
+// outboundCtx is the context a call to the platform is made on: the client sets a
+// timeout, so net/http derives from it and may still read it after the handler
+// returns. outbound.Context says what survives.
 func outboundCtx(ctx context.Context) context.Context {
-	return context.WithoutCancel(ctx)
+	return outbound.Context(ctx)
 }
 
 // postForm posts an application/x-www-form-urlencoded body with the given
