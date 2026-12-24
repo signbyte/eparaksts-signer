@@ -204,7 +204,7 @@ jobs:
       - name: SBOM (syft, SPDX JSON)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" \
-            anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c \
+            anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 \
             "docker:${{ env.IMAGE }}:${{ github.sha }}" \
             -o "spdx-json=/out/sbom-${{ github.event.repository.name }}-${{ github.sha }}.spdx.json"
 
@@ -223,7 +223,7 @@ jobs:
       - name: Trivy scan gate (HIGH,CRITICAL)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             image --severity HIGH,CRITICAL --exit-code 1 --no-progress "${{ env.IMAGE }}:${{ github.sha }}"
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

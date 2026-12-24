@@ -3,10 +3,10 @@ module github.com/signbyte/eparaksts-signer
 go 1.27.5
 
 require (
-	azugo.io/azugo v0.53.0
-	azugo.io/core v0.52.2
+	azugo.io/azugo v0.53.2
+	azugo.io/core v0.52.3
 	github.com/VictoriaMetrics/metrics v1.45.1
-	github.com/gmb-lib/go-authbyte v0.52.0
+	github.com/gmb-lib/go-authbyte v0.54.0
 	github.com/gmb-lib/go-csc v0.2.4
 	github.com/gmb-lib/go-docgate v1.0.8
 	github.com/gmb-lib/go-eidas-audit v1.5.0
@@ -18,13 +18,13 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
-	github.com/valyala/fasthttp v1.83.0
+	github.com/valyala/fasthttp v1.84.0
 	go.uber.org/zap v1.28.0
 )
 
 require (
-	azugo.io/opentelemetry v0.53.0 // indirect
-	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
+	azugo.io/opentelemetry v0.53.1 // indirect
+	github.com/cenkalti/backoff/v7 v7.1.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/dgraph-io/ristretto/v2 v2.4.2 // indirect
@@ -39,7 +39,7 @@ require (
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.6 // indirect
-	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
+	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
@@ -50,7 +50,7 @@ require (
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
-	github.com/lafriks/http2 v0.6.1 // indirect
+	github.com/lafriks/http2 v0.7.0 // indirect
 	github.com/lafriks/pkcs8 v1.2.4 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
@@ -66,7 +66,7 @@ require (
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
 	github.com/spf13/afero v1.16.1 // indirect
-	github.com/spf13/cast v1.10.0 // indirect
+	github.com/spf13/cast v1.11.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/valkey-io/valkey-go v1.0.81 // indirect
