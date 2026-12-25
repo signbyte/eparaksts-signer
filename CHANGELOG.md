@@ -18,6 +18,10 @@ runs the service or integrates against it.
 
 ### Changed
 
+- **The pseudonym of a signer changes once.** It is now made from the identity code in its one canonical spelling
+  (`PNOLV-` and the eleven digits, without the second hyphen the certificate writes), so the services that share
+  `AUDIT_SUBJECT_PSEUDONYM_KEY` name one person alike. Records already written keep the old pseudonym.
+
 - **go-gdpr-audit v1.5.0.** A record of access to personal data is no longer given up while the access audit is away: it
   is sent again after a wait that grows to 5 minutes, without a maximum. One that the access audit refuses as invalid is
   set aside and logged once.

@@ -91,8 +91,9 @@ func TestPseudonymizerRef(t *testing.T) {
 	p, err := NewPseudonymizer(key)
 	qt.Assert(t, qt.IsNil(err))
 
+	// "id-1" is no identity code, so it is hashed upper-cased.
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte("id-1"))
+	_, _ = mac.Write([]byte("ID-1"))
 	want := "psn:" + hex.EncodeToString(mac.Sum(nil))
 	qt.Check(t, qt.Equals(p.Ref("id-1"), want))
 

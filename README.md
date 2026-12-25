@@ -299,7 +299,7 @@ Standard platform env (`SERVICE_NAME`, `ENVIRONMENT`, `SERVER_URLS`, `LOG_*`, `O
 | `EIDAS_AUDIT_OUTBOX_DIR` | — (empty ⇒ synchronous) | When set, signing-evidence emission is durable + non-blocking: events spool here and a background drainer publishes them. MUST differ from `ACCESS_AUDIT_OUTBOX_DIR` |
 | `BROKER_URL`, `BROKER_TLS_CERT/KEY/CA` (`_FILE`) | — | Audit broker (NATS JetStream). Unset ⇒ signing-evidence events go to a dev log transport only (not durably stored) |
 | `ACCESS_AUDIT_URL`, `ACCESS_AUDIT_AUDIENCE`, `ACCESS_AUDIT_SCOPE`, `ACCESS_AUDIT_OUTBOX_DIR` | — | Personal-data-access audit (optional; off until `ACCESS_AUDIT_URL` is set) |
-| `AUDIT_CLIENT_ID`, `AUDIT_CLIENT_SECRET` (`_FILE`), `AUDIT_ISSUER_URL`, `AUDIT_SUBJECT_PSEUDONYM_KEY` (`_FILE`) | — | Outbound access-audit token mint + the HMAC key that pseudonymizes the data subject |
+| `AUDIT_CLIENT_ID`, `AUDIT_CLIENT_SECRET` (`_FILE`), `AUDIT_ISSUER_URL`, `AUDIT_SUBJECT_PSEUDONYM_KEY` (`_FILE`) | — | Outbound access-audit token mint + the HMAC key that pseudonymizes the data subject from the identity code in its canonical spelling (the same key in every service of the deployment that names people) |
 
 Every timestamp is recorded with whose certificate requested it: `signing_timestamp_requests_total{source,flow,op}` and `signing_timestamp_refused_total{flow,op}` on the metrics endpoint, plus one INFO line per timestamp carrying `certificate_source`, `flow`, `operation` and the job id (and a truncated fingerprint of the configured certificate when that is what was used). The validation answer reports nothing about the timestamping service, so this is where the two paths are told apart.
 
