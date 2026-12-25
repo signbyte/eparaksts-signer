@@ -11,7 +11,7 @@ require (
 	github.com/gmb-lib/go-docgate v1.0.8
 	github.com/gmb-lib/go-eidas-audit/v2 v2.0.0
 	github.com/gmb-lib/go-gdpr-audit v1.5.0
-	github.com/gmb-lib/go-platform-kit v1.17.0
+	github.com/gmb-lib/go-platform-kit v1.18.0
 	github.com/gmb-lib/go-sec-events v1.5.0
 	github.com/go-quicktest/qt v1.102.0
 	github.com/oklog/ulid/v2 v2.1.2
