@@ -17,6 +17,7 @@ var ErrNotFound = errors.New("job: not found")
 const (
 	keyJob   = "job:"   // job:{jobId}            -> Job JSON
 	keyState = "state:" // state:{oauthState}     -> jobId (callback correlation)
+	keyFinal = "final:" // final:{jobId}          -> set by the call that writes the job's final evidence
 	keyQueue = "signer:work"
 )
 
@@ -89,6 +90,18 @@ func (s *Store) ClearState(ctx context.Context, state string) {
 		return
 	}
 	_ = s.c.Del(ctx, keyState+state).Err()
+}
+
+// ClaimFinalEvidence answers true to exactly one caller for a job: the one that
+// writes the evidence of its end. Status reads of one job may arrive at the same
+// moment and at different instances, so the job's own AuditFinalEmitted, read and
+// then saved, cannot tell which of them is first.
+func (s *Store) ClaimFinalEvidence(ctx context.Context, jobID string) (bool, error) {
+	first, err := s.c.SetNX(ctx, keyFinal+jobID, "1", s.ttl).Result()
+	if err != nil {
+		return false, fmt.Errorf("job: claim final evidence: %w", err)
+	}
+	return first, nil
 }
 
 // Delete removes the job and any state index it carries.

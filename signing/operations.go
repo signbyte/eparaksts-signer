@@ -64,13 +64,13 @@ func (o *Orchestrator) ArchiveUpload(ctx context.Context, correlationID, fileNam
 
 	up, err := o.signapi.UploadFile(ctx, correlationID, sid, fileName, mimeType, data)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("upload: %w", classifyUpstream(err))
+		return nil, "", "", fmt.Errorf("upload: %w", o.classifyUpstream(providerArchive, correlationID, err))
 	}
 	if up.DocumentID == "" {
 		return nil, "", "", fmt.Errorf("archive: upload returned no document id")
 	}
 	if err := o.signapi.AddArchiveTimestamp(ctx, correlationID, sid, authCert); err != nil {
-		return nil, "", "", classifyUpstream(err)
+		return nil, "", "", o.classifyUpstream(providerArchive, correlationID, err)
 	}
 
 	// Download the archived form of the uploaded document itself — its own data.id,
@@ -116,7 +116,7 @@ func (o *Orchestrator) ArchiveJobDocument(ctx context.Context, jobID, documentID
 	}
 	o.recordTimestampRequest(j, certSource, OpArchive, authCert)
 	if err := o.signapi.AddArchiveTimestamp(ctx, jobID, d.SessionID, authCert); err != nil {
-		return nil, "", "", classifyUpstream(err)
+		return nil, "", "", o.classifyUpstream(providerArchive, jobID, err)
 	}
 	// Reuse the download tail for the bytes + media type; recompute the filename so
 	// the delivered artifact reads as "-archived" rather than "-signed".

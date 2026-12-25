@@ -25,7 +25,7 @@ type Capabilities struct {
 	DevicePush bool
 	// SingleSessionOnly — eidScan: device/raw signs exactly one digest.
 	SingleSessionOnly bool
-	// Level is the eIDAS signature level recorded in the eIDAS-audit trail.
+	// Level is the eIDAS signature level the flow asks for.
 	Level string // "QES" | "SEAL"
 }
 

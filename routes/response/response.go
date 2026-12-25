@@ -7,7 +7,10 @@ package response
 // an error response envelope — those are the uniform problem+json rendered by the
 // platform error handler.
 type Error struct {
-	Code    string `json:"code"`
+	// Code is err:domain:reason.
+	Code string `json:"code"`
+	// Message is the signing provider's own message; empty when the failure was
+	// not its refusal, or it sent none.
 	Message string `json:"message"`
 }
 
@@ -48,7 +51,10 @@ type StatusDocument struct {
 	DocumentID  string `json:"documentId"`
 	State       string `json:"state"`
 	DownloadURL string `json:"downloadUrl,omitempty"`
-	Error       *Error `json:"error,omitempty"`
+	// DocumentHash is the SHA-256 (base64) of the file the job was given to sign,
+	// or the hash sent in its place; left out when unknown.
+	DocumentHash string `json:"documentHash,omitempty"`
+	Error        *Error `json:"error,omitempty"`
 }
 
 // Status is the /status response.
