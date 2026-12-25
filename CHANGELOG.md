@@ -3,6 +3,53 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.7.0
+
+### Fixed
+
+- **A stop closes the job store after the server, not before it.** Requests still being served lost the store at every
+  deploy. A status read in flight now writes the signing evidence and keeps the note that it did. The signing job the background worker is finishing is finished and saved as it ended, and the stop waits for it;
+  an eID scan that waits for the person's phone is ended and saved as failed.
+- **`signing.applied` is written once for a signing.** Status reads of a finished job that arrived at the same moment
+  each wrote it, and the security event of the outcome with it.
+- **An answer of the signing provider longer than 64 MiB is an error.** It was cut at 64 MiB and taken for the whole, so a
+  download or an archive timestamp could hand on a shortened file. The request now fails as one the provider did not
+  answer (`err:upstream:unavailable`), and the provider is not asked for it again.
+
+### Changed
+
+- **go-gdpr-audit v1.5.0.** A record of access to personal data is no longer given up while the access audit is away: it
+  is sent again after a wait that grows to 5 minutes, without a maximum. One that the access audit refuses as invalid is
+  set aside and logged once.
+- **go-platform-kit v1.17.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
+  sign-in parameters read `[REDACTED]`; their names stay.
+- **The signing evidence no longer states a level nobody checked.** On `signing.applied`,
+  `signature_level` is now `requested_level` and `baseline_confirmed` is now `baseline_expected`
+  (go-eidas-audit v2.0.0). Events already written keep the old names; whatever reads the trail must read
+  both.
+- **A refusal of an archive timestamp** answers `422` with `err:signing:providerRefused` (or the code from
+  the message list) and the signing provider's own message as the public `detail`. It was
+  `err:signing:invalidDocument` with a fixed sentence; a caller that branches on that code must change.
+- **`documents[].error` in the status answer** now holds an `err:domain:reason` code and, only for the
+  provider's refusal, the provider's message. It used to hold internal codes (`signapi:finalize_failed`,
+  `signing:declined`, …) with this service's own error text, the provider's response body included.
+  A failure that is not the provider's refusal is `err:signing:failed`, or `err:upstream:unavailable`
+  when the provider failed or did not answer at finalize.
+- **A `401`, `407`, `408`, `425` or `429` from the provider is no refusal of the document.** It answers as
+  an outage does: `502` `err:upstream:unavailable` on an archive timestamp, `err:upstream:unavailable` in a
+  failed signing's status. The provider's text is only logged.
+
+### Added
+
+- **A provider message list.** A refusal gets its code by operation and message text; built in:
+  `err:signing:timestampNotAuthorised` for a finalize refused over the timestamp access. A refusal nothing
+  matches is logged at `WARN`.
+- **`PROVIDER_MESSAGES_FILE`** (optional): a deployment's own entries, matched first. A file that does not
+  parse stops the start.
+- **`documents[].documentHash` in the status answer:** the SHA-256 (base64) of the file the job was given
+  to sign, or the hash sent in its place, so a caller can check that the document it replaces is still the
+  one that was signed. Left out for a container signed by its several files, and on jobs stored before.
+
 ## v0.6.0
 
 ### Changed

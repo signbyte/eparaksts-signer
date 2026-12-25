@@ -144,6 +144,9 @@ const (
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Public marks a code and message a caller may be told (FailPublic). Without
+	// it they are this service's own record of the cause and are never returned.
+	Public bool `json:"public,omitempty"`
 }
 
 // Document is one item of the signing batch. It carries the SignAPI session it
@@ -156,6 +159,10 @@ type Document struct {
 	Format     SignatureFormat `json:"format"`
 	Operation  Operation       `json:"operation"`
 	HashOnly   bool            `json:"hash_only,omitempty"` // confidential (addDocumentDigest)
+	// DocumentHash names what the job was given to sign: the SHA-256 (base64) of
+	// the file, or the hash sent in its place. Empty for a container's several
+	// files, and on jobs stored without it.
+	DocumentHash string `json:"document_hash,omitempty"`
 
 	// SignAPI session this document is signed in. One session = one signature/
 	// result container; an ASiC-E session may bundle several documents.
@@ -296,12 +303,24 @@ func (j *Job) Transition(to State) bool {
 // Fail moves the job to FAILED with a structured error and marks every
 // not-yet-ready document failed (interim all-or-nothing semantics).
 func (j *Job) Fail(code, message string) {
-	j.Err = &Error{Code: code, Message: message}
+	j.fail(Error{Code: code, Message: message})
+}
+
+// FailPublic is Fail for a failure the caller is told about: the code, and the
+// provider's own message.
+func (j *Job) FailPublic(code, providerMessage string) {
+	j.fail(Error{Code: code, Message: providerMessage, Public: true})
+}
+
+func (j *Job) fail(e Error) {
+	own := e
+	j.Err = &own
 	for i := range j.Documents {
 		if j.Documents[i].State != DocReady {
 			j.Documents[i].State = DocFailed
 			if j.Documents[i].Error == nil {
-				j.Documents[i].Error = &Error{Code: code, Message: message}
+				doc := e
+				j.Documents[i].Error = &doc
 			}
 		}
 	}

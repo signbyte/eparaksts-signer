@@ -3,6 +3,7 @@ package signing
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
@@ -39,24 +40,7 @@ var (
 	// certificate. Client-actionable — send the signer's certificate, or
 	// configure the deployment to pay for this flow's timestamps.
 	ErrNoTimestampCert = errors.New("signing: no certificate to request the timestamp with (send the signer's authCertificate, or configure this flow to use the deployment's timestamping-access certificate)")
-	// ErrDocumentRejected means the signing provider gave a definitive rejection
-	// (a 4xx) of the document we sent — it is not a valid signed document (e.g. not
-	// a PDF, or a PDF with no signature to extend). Client-actionable, NOT an
-	// upstream outage, so handlers map it to a 4xx rather than a 502.
-	ErrDocumentRejected = errors.New("signing: provider rejected the document as not a valid signed document")
 )
-
-// classifyUpstream maps a definitive SignAPI 4xx (the document/payload we sent was
-// refused) to ErrDocumentRejected — client-actionable — while leaving 5xx and
-// transport errors intact so a genuine upstream outage still surfaces as
-// unavailable. The original error is kept in the chain for logging.
-func classifyUpstream(err error) error {
-	var ae *signapi.APIError
-	if errors.As(err, &ae) && ae.ClientError() {
-		return fmt.Errorf("%w: %w", ErrDocumentRejected, err)
-	}
-	return err
-}
 
 // Config holds orchestrator-level knobs (the upstream surface lives in the
 // entrust client and SignAPI client).
@@ -73,6 +57,9 @@ type Config struct {
 	// LegacyEIDEnabled offers the legacyEid flow: the local card read by the
 	// provider's own browser plugin instead of Web eID. Off unless set.
 	LegacyEIDEnabled bool
+	// ProviderMessages are the deployment's own entries of the provider message
+	// list, matched before the built-in ones (LoadProviderMessages).
+	ProviderMessages []ProviderMessage
 }
 
 // Orchestrator runs the shared spine and dispatches to the SigningFlow seam.
@@ -189,16 +176,7 @@ func (o *Orchestrator) Prepare(ctx *azugo.Context, in PrepareInput) (*PrepareRes
 		SealID:             in.SealID,
 	}
 	for _, d := range in.Documents {
-		j.Documents = append(j.Documents, job.Document{
-			DocumentID:      d.DocumentID,
-			FileName:        d.FileName,
-			MimeType:        d.MimeType,
-			Format:          d.Format,
-			Operation:       d.Operation,
-			HashOnly:        len(d.Bytes) == 0,
-			DigestAlgorithm: d.DigestAlgorithm,
-			State:           job.DocPending,
-		})
+		j.Documents = append(j.Documents, newDocument(d))
 	}
 
 	// Spine step 2: create one SignAPI session per document and upload.
@@ -373,7 +351,11 @@ func (o *Orchestrator) SubmitSignatures(ctx *azugo.Context, jobID string, sigs [
 // driving SIGNING → FINALIZING → READY (or FAILED). It is idempotent: a job not
 // in a workable state is a no-op.
 func (o *Orchestrator) RunJob(ctx context.Context, jobID string) {
-	j, err := o.jobs.Load(ctx, jobID)
+	// A stop cancels ctx before it waits for the worker. The job in hand is still
+	// finished and saved as it ended.
+	keep := context.WithoutCancel(ctx)
+
+	j, err := o.jobs.Load(keep, jobID)
 	if err != nil {
 		o.log.Warn("worker: job not found", zap.String("job", jobID), zap.Error(err))
 		return
@@ -384,30 +366,51 @@ func (o *Orchestrator) RunJob(ctx context.Context, jobID string) {
 		flow := o.flows[j.Flow]
 		if flow == nil {
 			j.Fail("signing:unknown_flow", string(j.Flow))
-			_ = o.jobs.Save(ctx, j)
+			_ = o.jobs.Save(keep, j)
 			return
 		}
-		if err := flow.Sign(ctx, j); err != nil {
+		// Only the eID scan waits for a person: a stop ends that wait. Any other
+		// signing call is left to finish, so what it spends is not lost.
+		sign := keep
+		if j.Flow == job.FlowEIDScan {
+			sign = ctx
+		}
+		if err := flow.Sign(sign, j); err != nil {
 			o.log.Warn("worker: sign failed", zap.String("job", j.JobID), zap.Error(err))
 			j.Fail("signing:sign_failed", err.Error())
-			_ = o.jobs.Save(ctx, j)
+			_ = o.jobs.Save(keep, j)
 			o.closeSessions(j)
 			return
 		}
 		j.Transition(job.StateFinalizing)
-		_ = o.jobs.Save(ctx, j)
+		_ = o.jobs.Save(keep, j)
 		fallthrough
 	case job.StateFinalizing:
-		if err := o.finalize(ctx, j); err != nil {
+		if err := o.finalize(keep, j); err != nil {
 			o.log.Warn("worker: finalize failed", zap.String("job", j.JobID), zap.Error(err))
-			j.Fail("signapi:finalize_failed", err.Error())
-			_ = o.jobs.Save(ctx, j)
+			failFinalize(j, err)
+			_ = o.jobs.Save(keep, j)
 			o.closeSessions(j)
 			return
 		}
-		_ = o.jobs.Save(ctx, j)
+		_ = o.jobs.Save(keep, j)
 	default:
 		// Nothing to do (already terminal or awaiting input).
+	}
+}
+
+// failFinalize fails the job with what a caller may be told about a failed
+// finalize: the provider's refusal, or that the provider did not answer. Anything
+// else keeps its cause on the job only.
+func failFinalize(j *job.Job, err error) {
+	var refusal *Refusal
+	switch {
+	case errors.As(err, &refusal):
+		j.FailPublic(refusal.Code, refusal.Message)
+	case unanswered(err):
+		j.FailPublic(CodeUpstreamUnavailable, "")
+	default:
+		j.Fail("signapi:finalize_failed", err.Error())
 	}
 }
 
@@ -464,6 +467,36 @@ func (o *Orchestrator) DeleteJob(ctx context.Context, jobID string) error {
 }
 
 // --- shared spine ------------------------------------------------------------
+
+// newDocument is a job's record of one document to sign, without its bytes.
+func newDocument(d InputDocument) job.Document {
+	return job.Document{
+		DocumentID:      d.DocumentID,
+		FileName:        d.FileName,
+		MimeType:        d.MimeType,
+		Format:          d.Format,
+		Operation:       d.Operation,
+		HashOnly:        len(d.Bytes) == 0,
+		DocumentHash:    documentHash(d),
+		DigestAlgorithm: d.DigestAlgorithm,
+		State:           job.DocPending,
+	}
+}
+
+// documentHash is the SHA-256 (base64) of the file a document was given as, or
+// the hash given in its place. A container's inner files have no single one.
+func documentHash(d InputDocument) string {
+	switch {
+	case len(d.Bytes) > 0:
+		sum := sha256.Sum256(d.Bytes)
+
+		return base64.StdEncoding.EncodeToString(sum[:])
+	case len(d.Files) > 0:
+		return ""
+	default:
+		return d.Hash
+	}
+}
 
 // signapiDocDigestAlgo normalizes a digest-algorithm label to the form the SignAPI
 // add-document-digest call accepts. SignAPI supports only SHA256 for the document-
@@ -620,7 +653,7 @@ func (o *Orchestrator) finalize(ctx context.Context, j *job.Job) error {
 		SessionSignatureValues: ssv,
 		AuthCertificate:        authCert,
 	}); err != nil {
-		return err
+		return o.classifyUpstream(providerFinalize, j.JobID, err)
 	}
 
 	for i := range j.Documents {

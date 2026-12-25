@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	docgate "github.com/gmb-lib/go-docgate"
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
 
+	"github.com/signbyte/eparaksts-signer/internal/outbound"
 	"github.com/signbyte/eparaksts-signer/job"
 	"github.com/signbyte/eparaksts-signer/routes/request"
 	"github.com/signbyte/eparaksts-signer/routes/response"
@@ -266,17 +268,34 @@ func (r *router) status(ctx *azugo.Context) {
 	}
 
 	// One-shot terminal eIDAS-audit / C audit (request path; the worker has no ctx).
-	if j.State.Terminal() && !j.AuditFinalEmitted {
+	// A stop cancels the context of a request in flight; the claim and the mark
+	// are kept all the same.
+	keep := outbound.Context(ctx)
+	if j.State.Terminal() && !j.AuditFinalEmitted && r.writesFinalEvidence(ctx, keep, jobID) {
 		if j.State == job.StateReady {
 			r.Audit().Applied(ctx, j)
 		} else {
 			r.Audit().Failed(ctx, j)
 		}
 		j.AuditFinalEmitted = true
-		_ = r.Orchestrator().Store().Save(ctx, j)
+		_ = r.Orchestrator().Store().Save(keep, j)
 	}
 
 	ctx.JSON(buildStatus(j))
+}
+
+// writesFinalEvidence says whether this status read is the one that records the
+// job's end. When the store cannot tell, it is: evidence written twice can be told
+// apart later, evidence never written cannot be brought back.
+func (r *router) writesFinalEvidence(ctx *azugo.Context, keep context.Context, jobID string) bool {
+	first, err := r.Orchestrator().Store().ClaimFinalEvidence(keep, jobID)
+	if err != nil {
+		ctx.Log().Warn("could not claim the job's final evidence, writing it", zap.Error(err))
+
+		return true
+	}
+
+	return first
 }
 
 // download — GET /api/v1/signatures/{jobId}/documents/{documentId}?container=edoc|asice
@@ -391,12 +410,17 @@ func buildStatus(j *job.Job) *response.Status {
 	}
 	for i := range j.Documents {
 		d := &j.Documents[i]
-		sd := response.StatusDocument{DocumentID: d.DocumentID, State: string(d.State)}
+		sd := response.StatusDocument{DocumentID: d.DocumentID, State: string(d.State), DocumentHash: d.DocumentHash}
 		if d.State == job.DocReady {
 			sd.DownloadURL = "/api/v1/signatures/" + j.JobID + "/documents/" + d.DocumentID
 		}
 		if d.Error != nil {
-			sd.Error = &response.Error{Code: d.Error.Code, Message: d.Error.Message}
+			// Only what was recorded for the caller goes out; any other cause holds
+			// this service's own error text.
+			sd.Error = &response.Error{Code: signing.CodeSigningFailed}
+			if d.Error.Public {
+				sd.Error = &response.Error{Code: d.Error.Code, Message: d.Error.Message}
+			}
 		}
 		out.Documents = append(out.Documents, sd)
 	}

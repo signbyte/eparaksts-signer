@@ -97,7 +97,7 @@ Every `/api/v1/*` endpoint is service-to-service, gated by a DPoP-bound access t
 | `POST /api/v1/signatures/prepare?flow={flow}` | `signatures:create` | Create a job, upload documents (or register hashes), begin the selected flow. Returns an authorize URL (remote flows) or the digests to sign (`webEid`, `legacyEid`) |
 | `GET {callback path}` | none (state + PKCE) | Browser OAuth callback → advance one authorize leg → 302 back to the caller's post-auth / error redirect. Path is derived from the configured redirect URI (default `/api/v1/signatures/callback`) |
 | `POST /api/v1/signatures/{jobId}/signatures` | `signatures:write` | Submit the client-produced signature value(s) for `webEid` or `legacyEid`; enqueues finalize |
-| `GET /api/v1/signatures/{jobId}/status?wait={s}` | `signatures:read` | Job + per-document status (optional long-poll, capped at 30 s). Surfaces the `eidScan` verification code, device prompt + deadline while signing |
+| `GET /api/v1/signatures/{jobId}/status?wait={s}` | `signatures:read` | Job + per-document status (optional long-poll, capped at 30 s). Surfaces the `eidScan` verification code, device prompt + deadline while signing. Each document carries `documentHash`: the SHA-256 (base64) of the file the job was given to sign, or the hash sent in its place; left out for a container signed by its several files, and on jobs stored before |
 | `GET /api/v1/signatures/{jobId}/documents/{documentId}?container=edoc\|asice` | `signatures:read` | Download the signed container (or PDF). `edoc` and `asice` select the extension only — same bytes |
 | `POST /api/v1/signatures/{jobId}/documents/{documentId}/archive` | `signatures:write` | Add an archive timestamp to a READY job document (B-LT → B-LTA); returns the archived container |
 | `DELETE /api/v1/signatures/{jobId}` | `signatures:write` | Delete the job and close its SignAPI sessions (data minimization) |
@@ -110,9 +110,40 @@ Every `/api/v1/*` endpoint is service-to-service, gated by a DPoP-bound access t
 
 For the TrustedX remote flows, a caller that already resolved the person's sign identity (typically at login) may supply `signIdentityId` + `signingCertificate` + `authCertificate` in the metadata: the flow then **skips its identity-resolution leg** — the extra authenticate-and-consent redirect plus the identity and certificate reads — and the first redirect the user sees is already the signature authorization. No trust moves: the provider still binds the identity to the authenticated user at that authorization, so a stale or foreign identity fails there. Anything missing from the trio and the flow resolves identities itself, exactly as before — the supply is an optimization, never a requirement.
 
-**Validate and archive-timestamp** are stateless single-call operations on a *transient* SignAPI session (create → upload → operate → close) — they own no job. The close runs after the answer has gone back, so a provider that holds the close never holds the report; a failed or deleted job's sessions close the same way. Validate uploads a self-contained signed document (a signed PDF, or an ASiC-E container that embeds its signed files) and passes the SignAPI/DSS report through unchanged, including the upstream error body for an unrecognized document. Archive adds an `ARCHIVE_TIMESTAMP` and returns the archived container bytes; its finalize authentication certificate follows the same rule as signing — the signed-in user's certificate (the required `authCertificate` form field on an upload, or the certificate captured on the job at signing time), unless the job's flow is one this deployment has configured to use its own timestamping-access certificate (`TSA_ACCESS_CERT_FLOWS`). An upload archive carries no flow, so it always needs the form field. A **definitive rejection of the document by the provider** (a SignAPI `4xx` — e.g. the bytes are not a PDF, or the PDF carries no signature to extend) surfaces as a client-actionable **`422 err:signing:invalidDocument`** with a public-safe reason, **not** a `502`: the latter is reserved for a genuinely unreachable upstream. The full provider cause is logged (correlated by trace id) rather than returned raw.
+**Validate and archive-timestamp** are stateless single-call operations on a *transient* SignAPI session (create → upload → operate → close) — they own no job. The close runs after the answer has gone back, so a provider that holds the close never holds the report; a failed or deleted job's sessions close the same way. Validate uploads a self-contained signed document (a signed PDF, or an ASiC-E container that embeds its signed files) and passes the SignAPI/DSS report through unchanged, including the upstream error body for an unrecognized document. Archive adds an `ARCHIVE_TIMESTAMP` and returns the archived container bytes; its finalize authentication certificate follows the same rule as signing — the signed-in user's certificate (the required `authCertificate` form field on an upload, or the certificate captured on the job at signing time), unless the job's flow is one this deployment has configured to use its own timestamping-access certificate (`TSA_ACCESS_CERT_FLOWS`). An upload archive carries no flow, so it always needs the form field. A **refusal by the provider** (a SignAPI `4xx` that judges the document) surfaces as a `422` with the code and the provider's message described below, **not** a `502`: the latter is reserved for a provider that fails or does not answer.
 
 > **Verbatim relay by design.** The validate/archive surface collapses SignAPI's multi-step session dance into one DPoP call while preserving the exact response payload: the full envelope, the original field names and casing, and upstream error bodies. Reshaping the report here (unwrapping, re-casing, date normalization, field selection, verdict labels) would diverge from what SignAPI integrators expect and is intentionally *not* done — that productization belongs to the caller. The contract is versioned and changed only additively.
+
+### When the provider refuses
+
+This service is the only one that reads the provider's text. A `4xx` at finalize or on an archive timestamp (other than the ones in the table that are no refusal) gets a code from the **message list**, and the provider's own message travels with it: the body's `message`, unchanged apart from control characters removed and a cut at 500 characters, empty when the body has none.
+
+| Case | Code |
+|---|---|
+| A refusal an entry matches | that entry's code. Built in: at finalize, a message containing `possible test environment signature` is `err:signing:timestampNotAuthorised` |
+| A refusal no entry matches | `err:signing:providerRefused`, and one `WARN` line `provider refusal is not in the message list` with the operation and the message |
+| The provider answers `5xx`, `401`, `407`, `408`, `425` or `429`, or not at all: none of these says anything about the document, and its text is only logged | `err:upstream:unavailable` |
+| A signing that fails for any other reason | `err:signing:failed` |
+
+An **archive timestamp** (both routes) answers synchronously: `422` with the code, and the message as the problem's public `detail`.
+
+```json
+{"title":"Unprocessable entity","status":422,"code":"err:signing:providerRefused","detail":"The document with name 'document.pdf' is not a PDF. PDF document is expected!"}
+```
+
+A **signing** fails in the background, so `GET …/status` carries it per failed document. `message` is the provider's, and empty for anything that is not its refusal; this service's own error text is only logged.
+
+```json
+{"documentId":"d1","state":"FAILED","error":{"code":"err:signing:timestampNotAuthorised","message":"HTTP Status: Forbidden - possible test environment signature"}}
+```
+
+**Adding entries.** `PROVIDER_MESSAGES_FILE` names a YAML list, matched before the built-in entries, first match wins. `operation` is `archive`, `finalize` or `any`; `contains` is a case-sensitive part of the message; `code` is `err:signing:reason`, of the signing domain and no other, or the services in front would keep the message inside. A file that cannot be read or does not parse stops the start. The file is read once, at start.
+
+```yaml
+- operation: finalize
+  contains: "certificate is revoked"
+  code: err:signing:certificateRevoked
+```
 
 ---
 
@@ -216,7 +247,7 @@ The conversion is exercised in both encodings and both branches: the card path (
 
 **Upstream tokens.** A process-wide TrustedX **introspect token** (client-credentials, ~600 s, cached and refreshed early) is the Bearer for every SignAPI call. The per-flow OAuth tokens (profile / signing / CSC credential) are **job-scoped**, held in Redis only for the job's TTL, never logged, and never returned to the caller. The `eidScan` device verification code is derived deterministically from the digest — `SHA-256(digest)` → last two bytes mod 10000, zero-padded to four digits — so the code shown on the phone matches the digest being signed.
 
-**Cloud e-seal.** `eparakstsMobileEseal` signs with a qualified e-seal identity (organizational, not personal), recorded at the `SEAL` level in the signing-evidence trail; it is otherwise the server-raw batch flow.
+**Cloud e-seal.** `eparakstsMobileEseal` signs with a qualified e-seal identity (organizational, not personal), recorded in the signing-evidence trail with `SEAL` as the level asked for; it is otherwise the server-raw batch flow.
 
 ---
 
@@ -261,6 +292,7 @@ Standard platform env (`SERVICE_NAME`, `ENVIRONMENT`, `SERVER_URLS`, `LOG_*`, `O
 | `TSA_ACCESS_CERT` (`_FILE`) | — | This deployment's own timestamping-access certificate (base64, one line). Used as the finalize `authCertificate` for the flows in `TSA_ACCESS_CERT_FLOWS`, so those timestamps are billed to this deployment rather than to the signer |
 | `TSA_ACCESS_CERT_FLOWS` | none | Which flows use it: `all`, or a comma-separated list of flow names (`webEid`, `legacyEid`, `eparakstsMobile`, `eidScan`, `eparakstsMobileEseal`, `cscEidScan`, `cscEidPlugin`). Every other flow uses the signer's own authentication certificate, and is refused if the request supplies none. An unrecognized name is reported at startup and selects nothing |
 | `LEGACY_EID_ENABLED` | `false` | `true` offers the `legacyEid` flow (the eID card through the provider's own browser plugin, signed client-side like `webEid`); `GET /api/v1/info` then lists it after `webEid`. Unset, `prepare?flow=legacyEid` is refused with `501 err:signing:flowNotOffered`, and so are the signatures of a job prepared before it was switched off. The start log says which |
+| `PROVIDER_MESSAGES_FILE` | — | This deployment's own entries of the provider message list (YAML), matched before the built-in ones; see [When the provider refuses](#when-the-provider-refuses). A file that does not parse stops the start |
 | `CSC_AUTH_CERT` (`_FILE`) | — | **Deprecated** — the former spelling of `TSA_ACCESS_CERT`, read only while that is unset |
 | `DEFAULT_SIGNATURE_QUALIFIER` | `eu_eidas_qes` | Qualifier when the caller omits one |
 | `EIDAS_AUDIT_TOPIC` | `audit.signing` | Signing-evidence broker topic |
@@ -285,7 +317,7 @@ The service records three audit regimes:
 
 | Regime | What | Sink |
 |---|---|---|
-| Signing evidence | `signing.initiated / redirect / callback / applied` — signing level (QES\|SEAL) and container format, lean references only | audit broker topic (NATS JetStream) → hash-chained evidence store; dev log transport when no broker configured |
+| Signing evidence | `signing.initiated / redirect / callback / applied` — the level asked for (`requested_level`, QES\|SEAL; nothing here checks the signature), `baseline_expected` and the container format, lean references only | audit broker topic (NATS JetStream) → hash-chained evidence store; dev log transport when no broker configured |
 | Personal-data access | each time a signer's certificate/identity is processed, with a **pseudonymized** subject (HMAC of the national id; raw id never logged) | access-audit (optional) |
 | Security telemetry | endpoint outcomes (`eparaksts.prepare/sign/validate/archive`) and authorization denials, metadata only | security-event log sink |
 
@@ -313,6 +345,7 @@ eparaksts-signer/
 │   ├── csc.go                     — the two CSC flows (two authorizations, signHash, verification)
 │   ├── ecdsa.go                   — P1363 ↔ DER normalization at the finalize boundary
 │   ├── operations.go              — stateless validate + archive-timestamp operations
+│   ├── provider.go                — what the provider refuses: the message list → a code
 │   └── worker.go                  — background signing worker (Redis work queue)
 ├── job/                           — job aggregate, flow-aware state machine, Redis store + queue
 ├── signapi/                       — typed SignAPI client (the shared spine) + wire types

@@ -91,6 +91,8 @@ func (r *router) writeContainer(ctx *azugo.Context, contentType, filename string
 
 // mapArchiveErr maps archive errors onto the right problem envelope.
 func (r *router) mapArchiveErr(ctx *azugo.Context, err error) {
+	var refusal *signing.Refusal
+
 	switch {
 	case errors.Is(err, signing.ErrNoAuthCert), errors.Is(err, signing.ErrNoTimestampCert):
 		ctx.Error(pkerrors.NewProblem("err:signing:missingAuthCertificate",
@@ -103,15 +105,16 @@ func (r *router) mapArchiveErr(ctx *azugo.Context, err error) {
 		ctx.Error(pkerrors.NewProblem("err:signing:notReady",
 			pkerrors.WithStatus(fasthttp.StatusConflict),
 			pkerrors.WithDetail("document is not ready")))
-	case errors.Is(err, signing.ErrDocumentRejected):
-		// The signing provider gave a definitive rejection of the supplied document
-		// (a 4xx — not a valid signed document to archive). Client-actionable, so a
-		// 422 with a public-safe reason, NOT a 502: reserve that for a genuinely
-		// unreachable upstream. The full provider cause is already logged at Warn on
-		// the handler ("archive failed") + correlated by trace id.
-		ctx.Error(pkerrors.NewProblem("err:signing:invalidDocument",
-			pkerrors.WithStatus(fasthttp.StatusUnprocessableEntity),
-			pkerrors.WithPublicDetail("This document can't be archived — it isn't a valid signed document.")))
+	case errors.As(err, &refusal):
+		// The signing provider refused (a 4xx): a 422 with the code from the message
+		// list and the provider's own message, NOT a 502, which is kept for an
+		// upstream that fails or does not answer. The message alone is public; the
+		// whole cause is already logged at Warn on the handler ("archive failed").
+		opts := []pkerrors.ProblemOption{pkerrors.WithStatus(fasthttp.StatusUnprocessableEntity)}
+		if refusal.Message != "" {
+			opts = append(opts, pkerrors.WithPublicDetail(refusal.Message))
+		}
+		ctx.Error(pkerrors.NewProblem(refusal.Code, opts...))
 	default:
 		// A failed upstream call (transport/5xx): log the cause off the wire and
 		// return a uniform gateway error.

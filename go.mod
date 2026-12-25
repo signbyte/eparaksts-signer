@@ -9,9 +9,9 @@ require (
 	github.com/gmb-lib/go-authbyte v0.54.0
 	github.com/gmb-lib/go-csc v0.2.4
 	github.com/gmb-lib/go-docgate v1.0.8
-	github.com/gmb-lib/go-eidas-audit v1.5.0
-	github.com/gmb-lib/go-gdpr-audit v1.4.0
-	github.com/gmb-lib/go-platform-kit v1.16.0
+	github.com/gmb-lib/go-eidas-audit/v2 v2.0.0
+	github.com/gmb-lib/go-gdpr-audit v1.5.0
+	github.com/gmb-lib/go-platform-kit v1.17.0
 	github.com/gmb-lib/go-sec-events v1.5.0
 	github.com/go-quicktest/qt v1.102.0
 	github.com/oklog/ulid/v2 v2.1.2
@@ -20,6 +20,7 @@ require (
 	github.com/spf13/viper v1.21.0
 	github.com/valyala/fasthttp v1.84.0
 	go.uber.org/zap v1.28.0
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (
@@ -95,7 +96,6 @@ require (
 	go.opentelemetry.io/proto/slim/otlp v1.12.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/net v0.65.0 // indirect

@@ -23,7 +23,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/gmb-lib/go-authbyte/authclient"
-	"github.com/gmb-lib/go-eidas-audit/eidas"
+	"github.com/gmb-lib/go-eidas-audit/v2/eidas"
 	"github.com/gmb-lib/go-gdpr-audit/gdpr"
 	"github.com/gmb-lib/go-platform-kit/broker"
 	"github.com/gmb-lib/go-platform-kit/broker/natsbroker"
@@ -105,7 +105,12 @@ func (a *App) init() error {
 	a.signapi = signapi.New(cfg.SignAPIBaseURL, a.entrust.IntrospectToken, a.Log(), signapi.WithFirstAttempt(cfg.SignAPIFirstAttempt), signapi.WithCallLimit(cfg.SignAPICallLimit))
 
 	// Orchestrator + background signing worker.
-	a.orchestrator = signing.New(a.jobs, a.signapi, a.entrust, cfg.OrchestratorConfig(), a.Log())
+	orchestration := cfg.OrchestratorConfig()
+	orchestration.ProviderMessages, err = signing.LoadProviderMessages(cfg.ProviderMessagesFile)
+	if err != nil {
+		return fmt.Errorf("eparaksts-signer: PROVIDER_MESSAGES_FILE: %w", err)
+	}
+	a.orchestrator = signing.New(a.jobs, a.signapi, a.entrust, orchestration, a.Log())
 	if err := a.AddTask(signing.NewWorker(a.orchestrator)); err != nil {
 		return fmt.Errorf("eparaksts-signer: worker task: %w", err)
 	}
@@ -230,15 +235,14 @@ func (a *App) Start() error {
 	return a.App.Start()
 }
 
-// Stop releases the Redis client, then stops the server (tasks are stopped by the
-// app lifecycle), then drains + closes the broker connection. Ordering matters:
-// a.App.Stop() runs the drain tasks' Stop() — flushing the eIDAS/GDPR outboxes —
-// while the broker connection is still live; only then do we drain + close it.
+// Stop stops the server first: it waits for the requests in flight and for the
+// tasks (the worker finishing its job, the outboxes' last flush), which all still
+// need Redis and the broker. Only then are those two closed.
 func (a *App) Stop() {
+	a.App.Stop()
 	if a.redis != nil {
 		_ = a.redis.Close()
 	}
-	a.App.Stop()
 	a.natsConn.Close() // nil-safe; drains in-flight publishes after the outbox flush
 }
 
@@ -258,6 +262,9 @@ func (a *App) Audit() *audit.Recorder { return a.audit }
 
 // AuthMiddleware returns the inbound service-authentication middleware.
 func (a *App) AuthMiddleware() azugo.RequestHandlerFunc { return a.authMW }
+
+// SetAudit overrides the audit recorder (test use only).
+func (a *App) SetAudit(r *audit.Recorder) { a.audit = r }
 
 // CallbackPath is the path the public OAuth callback handler is mounted at
 // (derived from TX_REDIRECT_URI; default /api/v1/signatures/callback).

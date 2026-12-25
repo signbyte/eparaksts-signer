@@ -104,6 +104,14 @@ type Configuration struct {
 	// webEid. Off unless set; off, /info does not list it and prepare refuses it.
 	LegacyEIDEnabled bool `mapstructure:"legacy_eid_enabled"`
 
+	// --- provider messages ---
+
+	// ProviderMessagesFile names a YAML file with the deployment's own entries of
+	// the provider message list: which code a refusal gets, by operation and by a
+	// text its message contains. Optional; a file that does not parse stops the
+	// start.
+	ProviderMessagesFile string `mapstructure:"provider_messages_file"`
+
 	// Identity fetch retry (sign_identities materialize asynchronously).
 	IdentityFetchRetries int           `mapstructure:"tx_identity_fetch_retries"`
 	IdentityFetchDelay   time.Duration `mapstructure:"tx_identity_fetch_delay"`
@@ -186,6 +194,7 @@ func (c *Configuration) Bind(_ string, v *viper.Viper) {
 	_ = v.BindEnv("tsa_access_cert_flows", "TSA_ACCESS_CERT_FLOWS")
 	v.SetDefault("legacy_eid_enabled", false)
 	_ = v.BindEnv("legacy_eid_enabled", "LEGACY_EID_ENABLED")
+	_ = v.BindEnv("provider_messages_file", "PROVIDER_MESSAGES_FILE")
 	_ = v.BindEnv("signapi_base_url", "SIGNAPI_BASE_URL")
 	v.SetDefault("signapi_first_attempt", signapi.DefaultFirstAttempt)
 	_ = v.BindEnv("signapi_first_attempt", "SIGNAPI_FIRST_ATTEMPT_TIMEOUT")
@@ -356,7 +365,6 @@ func (c *Configuration) GDPRConfig() gdpr.Configuration {
 		Scope:            c.AccessAuditScope,
 		Timeout:          gdpr.DefaultTimeout,
 		OutboxCapacity:   gdpr.DefaultOutboxCapacity,
-		MaxRetries:       gdpr.DefaultMaxRetries,
 		RetryBackoff:     gdpr.DefaultRetryBackoff,
 		BreakerThreshold: gdpr.DefaultBreakerThreshold,
 		BreakerCooldown:  gdpr.DefaultBreakerCooldown,

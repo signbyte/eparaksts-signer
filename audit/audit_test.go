@@ -1,17 +1,65 @@
 package audit
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 
+	"azugo.io/azugo"
 	"github.com/go-quicktest/qt"
+	"github.com/valyala/fasthttp"
 
-	"github.com/gmb-lib/go-eidas-audit/eidas"
+	"github.com/gmb-lib/go-eidas-audit/v2/eidas"
+	"github.com/gmb-lib/go-platform-kit/broker"
 
 	"github.com/signbyte/eparaksts-signer/job"
 )
+
+// keptTransport keeps the published payloads.
+type keptTransport struct{ payloads [][]byte }
+
+func (t *keptTransport) Publish(_ context.Context, _, _ string, payload []byte) error {
+	t.payloads = append(t.payloads, append([]byte(nil), payload...))
+
+	return nil
+}
+
+// TestAppliedRecordsWhatWasAskedFor: the signing event states the level asked for
+// and the baseline expected, never a level or a confirmation nothing checked.
+func TestAppliedRecordsWhatWasAskedFor(t *testing.T) {
+	tr := &keptTransport{}
+	rec := New(eidas.NewEmitter(broker.NewPublisher(tr, "eparaksts-signer"), ""), nil, nil, nil, nil)
+	j := &job.Job{
+		JobID: "j1", Caller: "svc:test", Flow: job.FlowWebEID,
+		Documents: []job.Document{{DocumentID: "d1", State: job.DocReady, Format: job.FormatXAdES}},
+	}
+
+	app := azugo.NewTestApp()
+	app.Get("/t", func(ctx *azugo.Context) {
+		rec.Applied(ctx, j)
+		ctx.StatusCode(fasthttp.StatusNoContent)
+	})
+	app.Start(t)
+	defer app.Stop()
+
+	resp, err := app.TestClient().Get("/t")
+	qt.Assert(t, qt.IsNil(err))
+	fasthttp.ReleaseResponse(resp)
+
+	qt.Assert(t, qt.HasLen(tr.payloads, 1))
+	ev := &broker.Envelope{}
+	qt.Assert(t, qt.IsNil(json.Unmarshal(tr.payloads[0], ev)))
+
+	qt.Check(t, qt.Equals(ev.Attributes["requested_level"], any("QES")))
+	qt.Check(t, qt.Equals(ev.Attributes["baseline_expected"], any(true)))
+	for _, gone := range []string{"signature_level", "baseline_confirmed"} {
+		_, present := ev.Attributes[gone]
+		qt.Check(t, qt.IsFalse(present), qt.Commentf("%s on signing.applied", gone))
+	}
+}
 
 func TestNewPseudonymizerRejectsEmptyKey(t *testing.T) {
 	_, err := NewPseudonymizer(nil)

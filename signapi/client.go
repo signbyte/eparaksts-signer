@@ -58,6 +58,14 @@ const DefaultFirstAttempt = 10 * time.Second
 // patient call is never asked twice while the first may still be running.
 const DefaultCallLimit = 60 * time.Second
 
+// maxAnswerBytes is the most of an answer that is read.
+const maxAnswerBytes = 64 << 20
+
+// errAnswerTooLong is returned for a successful answer longer than
+// maxAnswerBytes. What was read of it is not the answer, so none of it is handed
+// on; it is no refusal of the request either.
+var errAnswerTooLong = fmt.Errorf("answer is longer than %d bytes", maxAnswerBytes)
+
 // Option configures a Client.
 type Option func(*Client)
 
@@ -291,6 +299,47 @@ type APIError struct {
 	Path   string
 	Status int
 	Body   string
+	// Message is the provider's own message, read from the whole body (Body is cut
+	// short), as it was sent; empty when the body carries none.
+	Message string
+}
+
+func newAPIError(method, path string, status int, body []byte) *APIError {
+	return &APIError{Method: method, Path: path, Status: status, Body: truncate(body), Message: errorMessage(body)}
+}
+
+// errorMessage reads the message of an error body: `message` at the top, under
+// `error`, or under the first of `data.results[].error` that has one.
+func errorMessage(body []byte) string {
+	type carried struct {
+		Message string `json:"message"`
+	}
+	var b struct {
+		carried
+		Error carried `json:"error"`
+		Data  struct {
+			Results []struct {
+				Error carried `json:"error"`
+			} `json:"results"`
+		} `json:"data"`
+	}
+	// A field of another shape is skipped and the rest still read; a body that is
+	// not JSON leaves every field empty.
+	_ = json.Unmarshal(body, &b)
+
+	if b.Message != "" {
+		return b.Message
+	}
+	if b.Error.Message != "" {
+		return b.Error.Message
+	}
+	for _, r := range b.Data.Results {
+		if r.Error.Message != "" {
+			return r.Error.Message
+		}
+	}
+
+	return ""
 }
 
 func (e *APIError) Error() string {
@@ -326,12 +375,15 @@ func (c *Client) retried(ctx context.Context, quick bool, method, path, correlat
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		status, respBody, err := c.send(ctx, c.client(quick, attempt), method, path, correlationID, body, contentType)
+		if errors.Is(err, errAnswerTooLong) {
+			return err
+		}
 		if err != nil {
 			lastErr = err
 		} else if status/100 == 5 {
-			lastErr = &APIError{Method: method, Path: path, Status: status, Body: truncate(respBody)}
+			lastErr = newAPIError(method, path, status, respBody)
 		} else if status/100 != 2 {
-			return &APIError{Method: method, Path: path, Status: status, Body: truncate(respBody)}
+			return newAPIError(method, path, status, respBody)
 		} else {
 			if out != nil && len(respBody) > 0 {
 				return json.Unmarshal(respBody, out)
@@ -354,7 +406,7 @@ func (c *Client) doOnce(ctx context.Context, method, path, correlationID string,
 		return err
 	}
 	if status/100 != 2 {
-		return &APIError{Method: method, Path: path, Status: status, Body: truncate(respBody)}
+		return newAPIError(method, path, status, respBody)
 	}
 	if out != nil && len(respBody) > 0 {
 		return json.Unmarshal(respBody, out)
@@ -370,12 +422,15 @@ func (c *Client) raw(ctx context.Context, method, path, correlationID string) ([
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		status, respBody, err := c.send(ctx, c.client(true, attempt), method, path, correlationID, nil, "")
+		if errors.Is(err, errAnswerTooLong) {
+			return nil, err
+		}
 		if err != nil {
 			lastErr = err
 		} else if status/100 == 5 {
-			lastErr = &APIError{Method: method, Path: path, Status: status, Body: truncate(respBody)}
+			lastErr = newAPIError(method, path, status, respBody)
 		} else if status/100 != 2 {
-			return nil, &APIError{Method: method, Path: path, Status: status, Body: truncate(respBody)}
+			return nil, newAPIError(method, path, status, respBody)
 		} else {
 			return respBody, nil
 		}
@@ -395,7 +450,7 @@ func (c *Client) doPatient(ctx context.Context, method, path, correlationID stri
 		return err
 	}
 	if status/100 != 2 {
-		return &APIError{Method: method, Path: path, Status: status, Body: truncate(respBody)}
+		return newAPIError(method, path, status, respBody)
 	}
 	if out != nil && len(respBody) > 0 {
 		return json.Unmarshal(respBody, out)
@@ -485,9 +540,17 @@ func (c *Client) send(ctx context.Context, hc *http.Client, method, path, correl
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<26))
+	// One byte past the limit tells an answer of exactly the limit from a longer
+	// one. A longer error answer is only cut: its status says what happened.
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
 	if err != nil {
 		return resp.StatusCode, nil, err
+	}
+	if len(respBody) > maxAnswerBytes {
+		if resp.StatusCode/100 == 2 {
+			return resp.StatusCode, nil, fmt.Errorf("signapi: %s %s: %w", method, path, errAnswerTooLong)
+		}
+		respBody = respBody[:maxAnswerBytes]
 	}
 
 	// Debug: log the response. JSON responses (sessionId, digests, file lists,
