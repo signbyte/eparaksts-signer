@@ -3,6 +3,20 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.7.1
+
+### Changed
+
+- **go-platform-kit v1.20.0.** The start waits up to 30 seconds for a file named by a `<NAME>_FILE` variable to exist
+  and hold something; `SECRET_FILE_WAIT` changes the wait and `0` turns it off. A file that never comes is read as
+  before, half a minute later, so a deploy that only looks whether the container runs learns of it later. The image’s
+  `health` command never waits.
+- **With it, what go-platform-kit v1.19.0 brought:** the request log carries a request’s path without its query, and
+  a referrer without its query and fragment; a request the server refuses before routing it is no longer written with
+  its raw bytes. **What to do:** logs already written may still hold them. Look for `error when reading request headers`
+  and `contents:`, remove those lines or restrict who reads them, and treat tokens and cookies found there as exposed.
+  A dashboard or search that reads a query from the request log finds nothing.
+
 ## v0.7.0
 
 ### Fixed

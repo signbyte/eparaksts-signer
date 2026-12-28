@@ -293,6 +293,7 @@ Standard platform env (`SERVICE_NAME`, `ENVIRONMENT`, `SERVER_URLS`, `LOG_*`, `O
 | `TSA_ACCESS_CERT_FLOWS` | none | Which flows use it: `all`, or a comma-separated list of flow names (`webEid`, `legacyEid`, `eparakstsMobile`, `eidScan`, `eparakstsMobileEseal`, `cscEidScan`, `cscEidPlugin`). Every other flow uses the signer's own authentication certificate, and is refused if the request supplies none. An unrecognized name is reported at startup and selects nothing |
 | `LEGACY_EID_ENABLED` | `false` | `true` offers the `legacyEid` flow (the eID card through the provider's own browser plugin, signed client-side like `webEid`); `GET /api/v1/info` then lists it after `webEid`. Unset, `prepare?flow=legacyEid` is refused with `501 err:signing:flowNotOffered`, and so are the signatures of a job prepared before it was switched off. The start log says which |
 | `PROVIDER_MESSAGES_FILE` | — | This deployment's own entries of the provider message list (YAML), matched before the built-in ones; see [When the provider refuses](#when-the-provider-refuses). A file that does not parse stops the start |
+| `SECRET_FILE_WAIT` | `30s` | How long the start waits for a file named by a `<NAME>_FILE` variable to exist and hold something; `0` turns the wait off. |
 | `CSC_AUTH_CERT` (`_FILE`) | — | **Deprecated** — the former spelling of `TSA_ACCESS_CERT`, read only while that is unset |
 | `DEFAULT_SIGNATURE_QUALIFIER` | `eu_eidas_qes` | Qualifier when the caller omits one |
 | `EIDAS_AUDIT_TOPIC` | `audit.signing` | Signing-evidence broker topic |
