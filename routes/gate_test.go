@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"mime/multipart"
 	"strings"
 	"testing"
@@ -41,6 +42,21 @@ func samplePDF() []byte {
 	return buf.Bytes()
 }
 
+// writeMimetype writes the entry a container begins with: not packed, its size in
+// front, as real containers have it. zip.Writer would put the size behind it, and
+// such an archive is refused before its signatures are looked at.
+func writeMimetype(t *testing.T, zw *zip.Writer) {
+	t.Helper()
+	kind := []byte("application/vnd.etsi.asic-e+zip")
+	w, err := zw.CreateRaw(&zip.FileHeader{
+		Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE(kind),
+		CompressedSize64: uint64(len(kind)), UncompressedSize64: uint64(len(kind)),
+	})
+	qt.Assert(t, qt.IsNil(err))
+	_, err = w.Write(kind)
+	qt.Assert(t, qt.IsNil(err))
+}
+
 // signedContainer builds a strict ASiC-E (mimetype first + stored) holding one
 // document and one structurally-parseable detached XAdES signature over it.
 func signedContainer(t *testing.T) []byte {
@@ -59,10 +75,7 @@ func signedContainer(t *testing.T) []byte {
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	mt, err := zw.CreateHeader(&zip.FileHeader{Name: "mimetype", Method: zip.Store})
-	qt.Assert(t, qt.IsNil(err))
-	_, err = mt.Write([]byte("application/vnd.etsi.asic-e+zip"))
-	qt.Assert(t, qt.IsNil(err))
+	writeMimetype(t, zw)
 	dw, err := zw.CreateHeader(&zip.FileHeader{Name: "doc1.txt", Method: zip.Deflate})
 	qt.Assert(t, qt.IsNil(err))
 	_, err = dw.Write(docData)
@@ -81,10 +94,7 @@ func unsignedContainer(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	mt, err := zw.CreateHeader(&zip.FileHeader{Name: "mimetype", Method: zip.Store})
-	qt.Assert(t, qt.IsNil(err))
-	_, err = mt.Write([]byte("application/vnd.etsi.asic-e+zip"))
-	qt.Assert(t, qt.IsNil(err))
+	writeMimetype(t, zw)
 	dw, err := zw.CreateHeader(&zip.FileHeader{Name: "doc1.txt", Method: zip.Deflate})
 	qt.Assert(t, qt.IsNil(err))
 	_, err = dw.Write([]byte("hello"))
@@ -106,12 +116,13 @@ func TestValidateGateRejections(t *testing.T) {
 		name     string
 		filename string
 		data     []byte
+		why      string // what the answer says besides the code, where another reason would give the same code
 	}{
-		{"garbage named pdf", "fake.pdf", []byte{0xde, 0xad}},
-		{"disallowed extension", "notes.txt", []byte("text")},
-		{"unsigned pdf", "plain.pdf", samplePDF()},
-		{"unsigned container", "c.edoc", nil}, // data filled below
-		{"plain zip named asice", "fake.asice", nil},
+		{"garbage named pdf", "fake.pdf", []byte{0xde, 0xad}, ""},
+		{"disallowed extension", "notes.txt", []byte("text"), ""},
+		{"unsigned pdf", "plain.pdf", samplePDF(), ""},
+		{"unsigned container", "c.edoc", nil, "carries no signature"}, // data filled below
+		{"plain zip named asice", "fake.asice", nil, ""},
 	}
 	cases[3].data = unsignedContainer(t)
 	z := func() []byte { // a plain zip, not a container
@@ -136,6 +147,7 @@ func TestValidateGateRejections(t *testing.T) {
 			buf, err := resp.BodyUncompressed()
 			qt.Assert(t, qt.IsNil(err))
 			qt.Check(t, qt.IsTrue(strings.Contains(string(buf), "err:signing:uploadRejected")))
+			qt.Check(t, qt.StringContains(string(buf), tcase.why))
 		})
 	}
 }
