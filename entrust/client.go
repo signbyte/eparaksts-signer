@@ -26,6 +26,7 @@ import (
 
 	"github.com/gmb-lib/go-platform-kit/observability"
 	"github.com/signbyte/eparaksts-signer/internal/outbound"
+	"github.com/signbyte/eparaksts-signer/internal/providertext"
 	"go.uber.org/zap"
 )
 
@@ -237,18 +238,10 @@ func (c *Client) doJSON(req *http.Request, out any) error {
 	// (users/me, sign_identities) contain PII; neither belongs in the log.
 	c.log.Debug("entrust http", zap.String("method", req.Method), zap.String("url", req.URL.String()), zap.Int("status", resp.StatusCode))
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("entrust: %s %s returned %d: %s", req.Method, req.URL.Path, resp.StatusCode, truncate(body))
+		return fmt.Errorf("entrust: %s %s returned %d: %s", req.Method, req.URL.Path, resp.StatusCode, providertext.Clean(string(body)))
 	}
 	if out != nil && len(body) > 0 {
 		return json.Unmarshal(body, out)
 	}
 	return nil
-}
-
-func truncate(b []byte) string {
-	const max = 512
-	if len(b) > max {
-		return string(b[:max])
-	}
-	return string(b)
 }

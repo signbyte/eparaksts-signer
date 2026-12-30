@@ -238,7 +238,7 @@ func TestPrepareGateSigningMode(t *testing.T) {
 	qt.Check(t, qt.IsTrue(strings.Contains(string(buf), "err:signing:uploadRejected")))
 	fasthttp.ReleaseResponse(resp)
 
-	// A PDF-shaped upload that does not fully parse is ADMITTED in signing mode:
+	// A damaged PDF is ADMITTED in signing mode: a PDF is not parsed here,
 	// the offset-0 magic already excluded non-PDF content, and the signing
 	// service — not this gate — is the authority on signability. It proceeds
 	// past the gate (whatever the flow does next, it is not the gate's 422).

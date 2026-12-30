@@ -5,12 +5,36 @@ runs the service or integrates against it.
 
 ## v0.7.2
 
+### Changed
+
+- **A blank PDF form with an empty place to sign is no longer taken as signed.** A validation and an archive timestamp
+  refuse it, `422 err:signing:uploadRejected`; signing takes it as before. A damaged PDF without a signature is refused
+  the same way, as unsigned. **What to do:** a caller that read the refusal's `detail` finds "carries no signature"
+  there.
+- **An answer of the CSC provider that cannot be read fails the signing**: a page instead of JSON, nothing, or more than
+  8 MiB. The log names the call and what was wrong, without the answer's text; a token answer is not kept anywhere.
+- go-asice v1.8.0, go-docgate v1.0.9, go-csc v0.3.0, go-eidas-audit v2.2.0, go-gdpr-audit v1.6.0, go-authbyte v0.58.0
+  and go-sec-events v1.6.0.
+- **Signing evidence and access records survive a power cut** once taken into an outbox folder
+  (`EIDAS_AUDIT_OUTBOX_DIR`, `ACCESS_AUDIT_OUTBOX_DIR`); taking one is slower by two writes to disk. One given while the
+  service stops is no longer lost without a word. Nothing to set.
+
 ### Security
 
-- **go-asice v1.7.0**, with which an uploaded container is looked at before it goes to the signing provider. A container
-  that two programs could read differently, or in which one name stands twice, is refused. Signature files are what the
-  European validator takes for them, so a real container that was called unsigned may now pass. Reading a small file
-  made to cost much no longer does. Nothing to set.
+- **What a provider writes in a refusal is kept short and holds no token.** It was logged and stored whole where the
+  CSC provider answered with a long `error_description`. Now its printable text only, without anything that looks like
+  a token and at most 512 bytes, is logged, stored or passed on, the signing provider's message included (it was cut at
+  500 characters). A run of 32 or more characters with a digit among them is taken for a token, unless it has the
+  shape of a UUID or of a trace id; the provider's name for what went wrong stays. The error body of a refused
+  validation is passed on as JSON with its strings treated so, and without the values of members named for a secret. The
+  message list still reads the whole message.
+- **An uploaded container is looked at more strictly** before it goes to the signing provider. A container that two
+  programs could read differently, or in which one name stands twice, is refused. Signature files are what the European
+  validator takes for them, so a real container that was called unsigned may now pass.
+- **A small file made to cost much is refused or costs little.** A container whose signature files and file list pass
+  48 MiB or 100,000 XML elements and attributes, or that unpacks to more than 128 MiB in all, is
+  `413 err:signing:fileTooLarge`; so is, in signing, a `.asice`, `.edoc` or `.sce` with more than 512 entries (it was
+  `422`). A PDF is no longer parsed, only looked at for a signature.
 
 ## v0.7.1
 

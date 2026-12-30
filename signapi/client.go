@@ -16,6 +16,7 @@ import (
 
 	"github.com/gmb-lib/go-platform-kit/observability"
 	"github.com/signbyte/eparaksts-signer/internal/outbound"
+	"github.com/signbyte/eparaksts-signer/internal/providertext"
 	"go.uber.org/zap"
 )
 
@@ -229,10 +230,10 @@ func (c *Client) FinalizeSigning(ctx context.Context, correlationID string, req 
 // the signing party under signerExt and reports the signing/revocation times and
 // the container's included files — the fields the portal's validation answer needs;
 // the v1 report omitted them. It returns the upstream status code together with the
-// response body UNCHANGED so the caller can relay exactly what SignAPI produced (the
-// report is opaque to this service, and the "file is not signed" 4xx error body is
-// passed through too). err is non-nil only for a transport failure or a 5xx. A
-// patient call: a long-term validation legitimately computes for tens of seconds.
+// response body so the caller can relay what SignAPI produced: a report UNCHANGED,
+// as it is opaque to this service, and the error body of a 4xx ("file is not
+// signed") as providertext.CleanJSON leaves it. err is non-nil only for a transport
+// failure or a 5xx. A patient call: a long-term validation legitimately computes for tens of seconds.
 func (c *Client) Validate(ctx context.Context, correlationID, sessionID, documentID string) (int, []byte, error) {
 	path := "/api-validation/v2.0/" + sessionID + "/" + documentID + "/validate"
 	status, body, err := c.patientCall(ctx, http.MethodGet, path, correlationID, nil, "")
@@ -240,7 +241,10 @@ func (c *Client) Validate(ctx context.Context, correlationID, sessionID, documen
 		return 0, nil, err
 	}
 	if status/100 == 5 {
-		return 0, nil, fmt.Errorf("signapi: GET %s returned %d: %s", path, status, truncate(body))
+		return 0, nil, fmt.Errorf("signapi: GET %s returned %d: %s", path, status, providertext.Clean(string(body)))
+	}
+	if status/100 != 2 {
+		body = providertext.CleanJSON(body)
 	}
 	return status, body, nil
 }
@@ -290,9 +294,9 @@ func (c *Client) CloseSession(ctx context.Context, correlationID, sessionID stri
 // --- transport helpers -------------------------------------------------------
 
 // APIError is a definitive non-2xx response from the SignAPI. Status is the
-// upstream HTTP status; Body is the (truncated) response body, kept for logs and
-// for surfacing a meaningful cause. A 4xx means the request/payload was rejected
-// (client-actionable — e.g. the document is not a valid signed document); a 5xx is
+// upstream HTTP status; Body is the response body as providertext.Clean leaves it,
+// kept for logs and for surfacing a meaningful cause. A 4xx means the request or
+// payload was rejected (client-actionable — e.g. the document is not a valid signed document); a 5xx is
 // an upstream fault. Callers branch on ClientError to distinguish the two.
 type APIError struct {
 	Method string
@@ -305,7 +309,7 @@ type APIError struct {
 }
 
 func newAPIError(method, path string, status int, body []byte) *APIError {
-	return &APIError{Method: method, Path: path, Status: status, Body: truncate(body), Message: errorMessage(body)}
+	return &APIError{Method: method, Path: path, Status: status, Body: providertext.Clean(string(body)), Message: errorMessage(body)}
 }
 
 // errorMessage reads the message of an error body: `message` at the top, under
@@ -553,14 +557,19 @@ func (c *Client) send(ctx context.Context, hc *http.Client, method, path, correl
 		respBody = respBody[:maxAnswerBytes]
 	}
 
-	// Debug: log the response. JSON responses (sessionId, digests, file lists,
-	// error JSON) contain no tokens — safe to log; a non-JSON/binary response
-	// (an ASiC-E container download) logs only its size, never its bytes.
+	// Debug: log the response. A successful JSON response (sessionId, digests, file
+	// lists) is logged as it is; an error body may say anything, so it is logged as
+	// providertext.Clean leaves it; a non-JSON/binary response (an ASiC-E container
+	// download) logs only its size, never its bytes.
 	if ce := c.log.Check(zap.DebugLevel, "signapi response"); ce != nil {
 		fields := []zap.Field{zap.String("method", method), zap.String("path", path), zap.Int("status", resp.StatusCode)}
 		if len(respBody) > 0 {
 			if isLoggableBody(resp.Header.Get("Content-Type")) {
-				fields = append(fields, zap.String("response_body", clip(respBody, 4096)))
+				text := clip(respBody, 4096)
+				if resp.StatusCode/100 != 2 {
+					text = providertext.Clean(string(respBody))
+				}
+				fields = append(fields, zap.String("response_body", text))
 			} else {
 				fields = append(fields, zap.Int("response_bytes", len(respBody)))
 			}
@@ -612,12 +621,4 @@ func backoff(attempt int) time.Duration {
 		d = 2 * time.Second
 	}
 	return d
-}
-
-func truncate(b []byte) string {
-	const max = 512
-	if len(b) > max {
-		return string(b[:max])
-	}
-	return string(b)
 }

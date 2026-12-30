@@ -13,6 +13,7 @@ import (
 	"github.com/gmb-lib/go-csc/lvrtc"
 	"go.uber.org/zap"
 
+	"github.com/signbyte/eparaksts-signer/internal/providertext"
 	"github.com/signbyte/eparaksts-signer/job"
 )
 
@@ -86,6 +87,7 @@ func (f *cscFlow) newRequest(j *job.Job) (csc.PKCE, error) {
 func (f *cscFlow) push(ctx context.Context, req csc.AuthorizationRequest) (string, error) {
 	c := f.o.entrust.CSC()
 	par, err := c.PushedAuthorize(ctx, req)
+	err = shortenRefusal(err)
 	if err != nil {
 		return "", err
 	}
@@ -95,6 +97,7 @@ func (f *cscFlow) push(ctx context.Context, req csc.AuthorizationRequest) (strin
 func (f *cscFlow) AdvanceCallback(ctx *azugo.Context, j *job.Job, code string) (string, bool, error) {
 	c := f.o.entrust.CSC()
 	tok, err := c.Token(ctx.Unpooled(), code, f.o.entrust.CSCRedirectURI(), j.PKCEVerifier)
+	err = shortenRefusal(err)
 	j.PKCEVerifier = ""
 	if err != nil {
 		return "", false, err
@@ -105,7 +108,7 @@ func (f *cscFlow) AdvanceCallback(ctx *azugo.Context, j *job.Job, code string) (
 	case job.LegSign:
 		ds, err := lvrtc.Signing(tok)
 		if err != nil {
-			return "", false, err
+			return "", false, shorten(err)
 		}
 		digests, err := j.Digests()
 		if err != nil {
@@ -114,7 +117,7 @@ func (f *cscFlow) AdvanceCallback(ctx *azugo.Context, j *job.Job, code string) (
 		// What the provider says the person confirmed must be exactly what is about
 		// to be signed.
 		if err := lvrtc.Bound(ds, j.CredentialID, digests); err != nil {
-			return "", false, fmt.Errorf("%w: %w", ErrCSCNotBound, err)
+			return "", false, fmt.Errorf("%w: %w", ErrCSCNotBound, shorten(err))
 		}
 		j.SigningToken = tok.AccessToken
 		j.PendingLeg = job.LegNone
@@ -133,18 +136,19 @@ func (f *cscFlow) advanceCredential(ctx *azugo.Context, j *job.Job, c *csc.Clien
 	cred, err := c.CredentialsInfo(ctx.Unpooled(), tok.AccessToken, csc.CredentialsInfoRequest{
 		CredentialID: tok.CredentialID, Certificates: csc.CertificatesSingle, CertInfo: true, AuthInfo: true,
 	})
+	err = shortenRefusal(err)
 	if err != nil {
 		return "", false, err
 	}
 	if err := cred.CheckSigning(len(j.Documents), time.Now().Add(cscSignMargin)); err != nil {
 		if errors.Is(err, csc.ErrCertificateValidity) {
-			return "", false, fmt.Errorf("%w: %w", ErrCSCCredentialExpiring, err)
+			return "", false, fmt.Errorf("%w: %w", ErrCSCCredentialExpiring, shorten(err))
 		}
-		return "", false, err
+		return "", false, shorten(err)
 	}
 	leaf, err := cred.LeafCertificate()
 	if err != nil {
-		return "", false, err
+		return "", false, shorten(err)
 	}
 	j.CredentialID = cred.CredentialID
 	j.SigningCert = base64.StdEncoding.EncodeToString(leaf)
@@ -163,7 +167,7 @@ func (f *cscFlow) advanceCredential(ctx *azugo.Context, j *job.Job, c *csc.Clien
 	}
 	algo, err := cred.SignAlgoFor(hashOID)
 	if err != nil {
-		return "", false, err
+		return "", false, shorten(err)
 	}
 	j.HashAlgorithmOID = hashOID
 	j.SignAlgo = algo
@@ -204,6 +208,7 @@ func (f *cscFlow) Sign(ctx context.Context, j *job.Job) error {
 		HashAlgorithmOID: j.HashAlgorithmOID,
 		SignAlgo:         j.SignAlgo,
 	})
+	err = shortenRefusal(err)
 	j.SigningToken = "" // single-use, whatever the answer
 	if err != nil {
 		return err
@@ -250,3 +255,27 @@ func digestAlgorithmOID(digests [][]byte) (string, error) {
 	}
 	return oid, nil
 }
+
+// shortenRefusal cuts what the provider wrote in a refusal, its error and its
+// description, before the error is logged, stored or returned; the client library
+// keeps both whole. The error stays the one it was.
+func shortenRefusal(err error) error {
+	var refused *csc.Error
+	if errors.As(err, &refused) {
+		refused.Code = providertext.Clean(refused.Code)
+		refused.Description = providertext.Clean(refused.Description)
+	}
+
+	return err
+}
+
+// shortened is an error of the client library's own checks, whose text quotes what
+// the provider answered: its text is cut and cleared, and it is still the error it
+// was to errors.Is and errors.As.
+type shortened struct{ err error }
+
+func shorten(err error) error { return shortened{err: err} }
+
+func (s shortened) Error() string { return providertext.Clean(s.err.Error()) }
+
+func (s shortened) Unwrap() error { return s.err }

@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"unicode"
 
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
 	"go.uber.org/zap"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/signbyte/eparaksts-signer/internal/providertext"
 	"github.com/signbyte/eparaksts-signer/signapi"
 )
 
@@ -36,9 +36,6 @@ const (
 	providerFinalize = "finalize"
 	providerAny      = "any"
 )
-
-// maxProviderMessage is the most characters of the provider's message passed on.
-const maxProviderMessage = 500
 
 // ProviderMessage gives a code to a refusal of one operation whose message
 // contains a text.
@@ -118,8 +115,9 @@ func providerCode(own []ProviderMessage, operation, message string) (code string
 // is for the log.
 type Refusal struct {
 	Code string
-	// Message is the provider's own message without control characters, cut to
-	// maxProviderMessage characters; empty when it sent none.
+	// Message is the provider's own message as providertext.Clean leaves it: its
+	// printable text without what looks like a token, of at most 512 bytes; empty
+	// when it sent none.
 	Message string
 	cause   error
 }
@@ -129,20 +127,7 @@ func (r *Refusal) Error() string { return r.cause.Error() }
 // Unwrap returns the provider error.
 func (r *Refusal) Unwrap() error { return r.cause }
 
-func cleanProviderMessage(s string) string {
-	out := make([]rune, 0, min(len(s), maxProviderMessage))
-	for _, c := range s {
-		if unicode.IsControl(c) {
-			continue
-		}
-		if len(out) == maxProviderMessage {
-			break
-		}
-		out = append(out, c)
-	}
-
-	return string(out)
-}
+func cleanProviderMessage(s string) string { return providertext.Clean(s) }
 
 // noVerdict reports a 4xx that says nothing about the document: this service's
 // own credentials, a timeout or a limit on calls.
