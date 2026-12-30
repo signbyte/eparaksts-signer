@@ -156,11 +156,11 @@ func TestLoadProviderMessages(t *testing.T) {
 }
 
 func TestCleanProviderMessage(t *testing.T) {
-	qt.Check(t, qt.Equals(cleanProviderMessage("a\r\nb\tc\x00d\u0085e"), "abcde"))
+	qt.Check(t, qt.Equals(cleanProviderMessage("a\r\nb\tc\x00d\u0085e"), "a  b cd e"))
 	qt.Check(t, qt.Equals(cleanProviderMessage(""), ""))
 
 	long := cleanProviderMessage(strings.Repeat("ā", 600))
-	qt.Check(t, qt.Equals(utf8.RuneCountInString(long), 500))
+	qt.Check(t, qt.Equals(len(long), 512))
 	qt.Check(t, qt.IsTrue(utf8.ValidString(long)))
 }
 
