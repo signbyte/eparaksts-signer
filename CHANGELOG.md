@@ -3,6 +3,15 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.7.2
+
+### Security
+
+- **go-asice v1.7.0**, with which an uploaded container is looked at before it goes to the signing provider. A container
+  that two programs could read differently, or in which one name stands twice, is refused. Signature files are what the
+  European validator takes for them, so a real container that was called unsigned may now pass. Reading a small file
+  made to cost much no longer does. Nothing to set.
+
 ## v0.7.1
 
 ### Changed
